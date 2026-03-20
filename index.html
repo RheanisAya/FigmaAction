@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Test – hodiny a návrat do prototypu</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --fg: #e2e8f0;
+      --accent: #38bdf8;
+      --muted: #64748b;
+    }
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: radial-gradient(1200px 800px at 50% 10%, #111827 0%, #0b1020 35%, #050816 100%);
+      color: var(--fg);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif;
+    }
+    .wrap {
+      min-height: 100%;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      box-sizing: border-box;
+    }
+    .card {
+      width: min(520px, 92vw);
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+      backdrop-filter: blur(6px);
+    }
+    h1 { font-size: 18px; margin: 0 0 8px; font-weight: 600; }
+    p  { margin: 4px 0 0; color: var(--muted); }
+    .clock {
+      width: 260px; height: 260px;
+      border: 6px solid rgba(255,255,255,0.15);
+      border-radius: 50%;
+      position: relative;
+      margin: 18px auto 8px;
+      background:
+        radial-gradient(circle at center, rgba(255,255,255,0.08) 0 35%, transparent 36%),
+        conic-gradient(from -90deg,
+          rgba(255,255,255,0.08) 0 1deg, transparent 1deg 30deg) ;
+      box-shadow: inset 0 0 40px rgba(0,0,0,0.5);
+    }
+    .tick {
+      position: absolute; left: 50%; top: 50%;
+      width: 2px; height: 120px;
+      background: rgba(255,255,255,0.08);
+      transform-origin: 50% 100%;
+    }
+    /* 12 hlavních rysk */
+    .tick.major { width: 3px; height: 122px; background: rgba(255,255,255,0.18); }
+    /* ručičky */
+    .hand {
+      position: absolute; left: 50%; top: 50%;
+      transform-origin: 50% 100%;
+      transform: translate(-50%, -100%) rotate(0deg);
+      border-radius: 6px;
+    }
+    .hand.hour   { width: 6px; height: 70px; background: #ffffffd0; }
+    .hand.minute { width: 4px; height: 95px; background: #ffffffb0; }
+    .hand.second { width: 2px; height: 110px; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+    .center-dot {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: 12px; height: 12px; background: var(--accent); border-radius: 50%;
+      box-shadow: 0 0 10px var(--accent), inset 0 0 6px rgba(0,0,0,0.6);
+    }
+    .status {
+      text-align: center;
+      margin: 8px 0 0;
+      font-variant-numeric: tabular-nums;
+      color: #cbd5e1;
+    }
+    .btn {
+      display: inline-block; margin-top: 10px;
+      background: #1e293b; color: #e2e8f0; text-decoration: none;
+      padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.1);
+    }
+    .hint { font-size: 12px; color: #94a3b8; margin-top: 6px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Testovací skript: hodiny na 5&nbsp;s a návrat</h1>
+      <p>Stránka zobrazuje krátkou animaci hodin a po uplynutí času se pokusí **vrátit zpět** do aplikace / prototypu.</p>
+
+      <div class="clock" aria-label="Analogové hodiny">
+        <!-- ručičky -->
+        <div class="hand hour"   id="hour"></div>
+        <div class="hand minute" id="minute"></div>
+        <div class="hand second" id="second"></div>
+        <div class="center-dot" aria-hidden="true"></div>
+      </div>
+
+      <div class="status">
+        <span id="statusText">Zbývá 5,0 s…</span>
+        <div class="hint" id="fallbackWrap" style="display:none">
+          Pokud se návrat neprovede automaticky, klikni sem:
+          <a class="btn" id="fallbackLink" href="#">Zpět</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const qs = new URLSearchParams(location.search);
+      const delayMs = Number(qs.get("delay")) > 0 ? Number(qs.get("delay")) : 5000;
+      const returnParam = qs.get("return");
+
+      // Vykreslení rysk pro vzhled (statické)
+      const clock = document.querySelector(".clock");
+      for (let i = 0; i < 60; i++) {
+        const t = document.createElement("div");
+        t.className = "tick" + (i % 5 === 0 ? " major" : "");
+        t.style.transform = `translate(-50%, -100%) rotate(${i * 6}deg)`;
+        clock.appendChild(t);
+      }
+
+      const hourEl = document.getElementById("hour");
+      const minuteEl = document.getElementById("minute");
+      const secondEl = document.getElementById("second");
+      const statusText = document.getElementById("statusText");
+      const fallbackWrap = document.getElementById("fallbackWrap");
+      const fallbackLink = document.getElementById("fallbackLink");
+
+      const start = performance.now();
+      let rafId;
+
+      function update(now) {
+        const elapsed = now - start;
+        const secs = elapsed / 1000;
+
+        // Jednoduchá animace: ručičky jedou rychlostí reálného času
+        const secAngle = (secs % 60) * 6;                 // 6° za sekundu
+        const minAngle = ((secs / 60) % 60) * 6;          // 6° za minutu
+        const hourAngle = ((secs / 3600) % 12) * 30;      // 30° za hodinu
+
+        secondEl.style.transform = `translate(-50%, -100%) rotate(${secAngle}deg)`;
+        minuteEl.style.transform = `translate(-50%, -100%) rotate(${minAngle}deg)`;
+        hourEl.style.transform   = `translate(-50%, -100%) rotate(${hourAngle}deg)`;
+
+        const remain = Math.max(0, delayMs - elapsed);
+        statusText.textContent = `Zbývá ${(remain / 1000).toFixed(1)} s…`;
+
+        if (elapsed >= delayMs) {
+          cancelAnimationFrame(rafId);
+          goBack();
+        } else {
+          rafId = requestAnimationFrame(update);
+        }
+      }
+
+      function goBack() {
+        // 1) Preferuj explicitní návratovou URL v parametru ?return=
+        if (returnParam) {
+          try { location.replace(returnParam); return; } catch (e) { /* fallthrough */ }
+        }
+
+        // 2) Zkus referrer (Figma/Web má obvykle vyplněný)
+        if (document.referrer && document.referrer !== location.href) {
+          location.replace(document.referrer);
+          return;
+        }
+
+        // 3) Zkus historii (pokud byla stránka otevřena do stejného tabu)
+        if (history.length > 1) {
+          history.back();
+          return;
+        }
+
+        // 4) Poslední pokus: zavřít okno (obvykle funguje jen pokud ho otevřel skript)
+        window.close();
+
+        // 5) Fallback – nabídni ruční návrat
+        fallbackWrap.style.display = "block";
+        const backHref = returnParam || document.referrer || "#";
+        fallbackLink.href = backHref;
+        fallbackLink.addEventListener("click", (e) => {
+          if (backHref === "#") e.preventDefault();
+        });
+        statusText.textContent = "Automatický návrat se nezdařil.";
+      }
+
+      requestAnimationFrame(update);
+    })();
+  </script>
+</body>
+</html>
+``
